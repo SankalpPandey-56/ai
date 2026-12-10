@@ -9,6 +9,7 @@ import {
   stableJson,
   wrapGenericInterruptContinuation,
 } from '@tanstack/ai'
+import { runStartOf } from '../log'
 import { isRecord, jsonCopy } from '../utils'
 import { interruptExpiry, signInOf, snapshotWaits } from '../waits'
 import type {
@@ -28,7 +29,7 @@ import type {
 } from '@tanstack/ai'
 import type { LogRecord, MessageStore } from '@tanstack/ai-persistence'
 import type { Redactor } from '../auth'
-import type { EventFeed, EventListener, ListenedFeed } from '../feed'
+import type { InputState, LogReader, LogState } from '../log'
 import type { InputState, LogReader } from '../log'
 import type {
   AgentResultRecord,
@@ -101,6 +102,7 @@ export function snapshotFrom({
   plugins,
   usage,
   cursor,
+  activeOperations = [],
   childWaits = [],
   running = false,
   live,
@@ -108,15 +110,17 @@ export function snapshotFrom({
   threadId: string
   thread: ThreadStateFold | undefined
   stopped:
-    | (Parameters<typeof snapshotWaits>[0]['stopped'] & {
-        interrupts: ReadonlyArray<Interrupt>
-      })
-    | null
-    | undefined
+   | (Parameters<typeof snapshotWaits>[0]['stopped'] & {
+      interrupts: ReadonlyArray<Interrupt>
+    })
+   | null
+   | undefined
   interrupts?: ReadonlyArray<Interrupt>
   plugins: SessionSnapshot['plugins']
   usage: SessionSnapshot['usage']
   cursor: SessionSnapshot['cursor']
+  /** Operations running in the log when `live` is absent. */
+  activeOperations?: SessionSnapshot['activeOperations']
   /** The waits of the `harnessAgent` children that the log has. See {@link loggedChildWaits}. */
   childWaits?: SessionSnapshot['pendingWaits']
   /** A turn runs, as the log says. With `live`, `live.isRunning` says it. */
@@ -140,7 +144,7 @@ export function snapshotFrom({
       : stopped
         ? 'requires_action'
         : 'idle',
-    activeOperations: live?.activeOperations ?? [],
+    activeOperations: live?.activeOperations ?? activeOperations,
     queuedTurns: live?.queuedTurns ?? 0,
     waitingInputs: live?.waitingInputs ?? [],
     pendingWaits: [
@@ -198,6 +202,23 @@ export function loggedTurn(
     }
   }
   return undefined
+}
+/**
+* @internal The active operation entry for a turn running on another host,
+* so a view opened mid-turn starts replaying from that turn's start cursor.
+*/
+export function loggedOperation(
+  turn: InputState | undefined,
+  state: LogState | undefined,
+): SessionSnapshot['activeOperations'] {
+  if (!turn?.operationId || !state) return []
+  return [
+    {
+      id: turn.operationId,
+      kind: turn.input.op === 'reset' ? 'command' : 'chat',
+      startedCursor: runStartOf(state, turn.operationId) ?? String(turn.seq),
+    },
+  ]
 }
 
 /**
